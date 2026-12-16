@@ -16,8 +16,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  MARKETING_VERSION: "1.4.4"
-  BUILD_NUMBER: "50"
+  MARKETING_VERSION: "1.4.5"
+  BUILD_NUMBER: "51"
 
 jobs:
   build-ipa:
@@ -79,11 +79,22 @@ jobs:
           echo "placeholder: open_jtalk dictionary is not bundled in CI builds" > Models/open_jtalk_dic_utf_8-1.11/PLACEHOLDER.txt
           ls -la Models
 
-      - name: Apply UX patches (visible send button + model hint)
+      - name: Apply UX patches (visible send button + load button + model hint)
         run: |
           set -euo pipefail
           python3 .github/scripts/patch_ux.py
           grep -n 'Text(tr("发送"' UI/ContentView.swift
+          grep -n 'Button(tr("加载"' UI/ConfigurationsView.swift
+
+      - name: Compile out iOS 27 FoundationModels backend
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/patch_ios27_guard.py
+          # every remaining gate in app sources must now be the optional PC_IOS27_FM flag
+          if grep -rn "canImport(FoundationModels)" Agent LLM UI App Shared Tools; then
+            echo "::error::ungated FoundationModels block survived the patch"
+            exit 1
+          fi
 
       - name: Install pods
         run: |
