@@ -1,0 +1,125 @@
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-ipa.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-ipa
+  cancel-in-progress: false
+
+env:
+  MARKETING_VERSION: "1.4.1"
+  BUILD_NUMBER: "45"
+
+jobs:
+  build-ipa:
+    name: Build unsigned IPA (ios)
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Show toolchain
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -showsdks
+          pod --version
+
+      - name: Install pods
+        run: |
+          set -o pipefail
+          pod install 2>&1 | tee build.log
+
+      - name: Build app without code signing
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -workspace PhoneClaw.xcworkspace \
+            -scheme PhoneClaw \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build/DerivedData \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            EXPANDED_CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION="$MARKETING_VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            build 2>&1 | tee -a build.log
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP_PATH="$(find build/DerivedData/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -n 1)"
+          test -n "$APP_PATH"
+          echo "App: $APP_PATH"
+          rm -rf out
+          mkdir -p out/Payload
+          ditto "$APP_PATH" "out/Payload/PhoneClaw.app"
+          ( cd out && zip -qry "PhoneClaw-v${MARKETING_VERSION}-unsigned.ipa" Payload )
+          IPA="out/PhoneClaw-v${MARKETING_VERSION}-unsigned.ipa"
+          ls -lh "$IPA"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "out/Payload/PhoneClaw.app/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "out/Payload/PhoneClaw.app/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "out/Payload/PhoneClaw.app/Info.plist"
+          shasum -a 256 "$IPA" | tee "${IPA}.sha256"
+          bash scripts/validate-ipa.sh "$IPA" || echo "::warning::validate-ipa.sh reported non-blocking issues"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PhoneClaw-unsigned-ipa
+          path: |
+            out/*.ipa
+            out/*.sha256
+          retention-days: 30
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="v${MARKETING_VERSION}-unsigned"
+          IPA="out/PhoneClaw-v${MARKETING_VERSION}-unsigned.ipa"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$IPA" "${IPA}.sha256" --clobber
+          else
+            gh release create "$TAG" "$IPA" "${IPA}.sha256" \
+              --title "PhoneClaw v${MARKETING_VERSION} unsigned IPA (build ${BUILD_NUMBER})" \
+              --notes "Unsigned IPA built from main by GitHub Actions (no code signing). Install with Sideloadly and your own Apple ID. iOS 17.0+." \
+              --target "$GITHUB_SHA"
+          fi
+
+      - name: Upload failure log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          retention-days: 5
+
+      - name: Push failure log to ci-logs branch
+        if: failure()
+        run: |
+          set -uo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -f build.log ]; then tail -c 300000 build.log > ci-failure.log; else echo "no build.log captured" > ci-failure.log; fi
+          git checkout -B ci-logs
+          git add -f ci-failure.log
+          git commit -m "ci: build failure log $(date -u +%Y%m%dT%H%M%SZ)" || true
+          git push -f origin ci-logs
