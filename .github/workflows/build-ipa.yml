@@ -16,8 +16,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  MARKETING_VERSION: "1.4.2"
-  BUILD_NUMBER: "48"
+  MARKETING_VERSION: "1.4.3"
+  BUILD_NUMBER: "49"
 
 jobs:
   build-ipa:
@@ -30,6 +30,20 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Select newest Xcode (26.x required)
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app || true
+          if ! ls -d /Applications/Xcode_26*.app >/dev/null 2>&1; then
+            echo "::error::Xcode 26.x is not installed on this runner; the project needs BGContinuedProcessingTask / iOS 26 SDK"
+            exit 1
+          fi
+          XC="$(ls -d /Applications/Xcode_26*.app | sort | tail -n 1)"
+          echo "selecting $XC"
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+          xcodebuild -showsdks | head -20
+
       - name: Show toolchain
         run: |
           set -euo pipefail
@@ -41,7 +55,7 @@ jobs:
         run: |
           set -euo pipefail
           FILE=Packages/InferenceKit/Libraries/MLXVLM/MediaProcessing.swift
-          # CIContext is documented thread-safe; SDK 18.5 does not mark it Sendable,
+          # CIContext is documented thread-safe; on older SDKs it is not marked Sendable,
           # so Swift 6 language mode rejects a file-scope `let`. Opt out explicitly.
           perl -0pi -e 's/^private let context = CIContext\(\)$/nonisolated(unsafe) private let context = CIContext()/m' "$FILE"
           grep -n "let context = CIContext()" "$FILE"
@@ -86,6 +100,15 @@ jobs:
             MARKETING_VERSION="$MARKETING_VERSION" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             build 2>&1 | tee -a build.log
+
+      - name: Ad-hoc sign nested frameworks
+        run: |
+          set -euo pipefail
+          APP="$(find build/DerivedData/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -n 1)"
+          echo "App: $APP"
+          find "$APP" -maxdepth 3 -type d -name '*.framework' -print0 | xargs -0 -I{} codesign --force --sign - "{}" || true
+          find "$APP" -type f -name '*.dylib' -print0 | xargs -0 -I{} codesign --force --sign - "{}" || true
+          find "$APP" -maxdepth 3 -type d -name '*.framework' -print | sort
 
       - name: Package unsigned IPA
         run: |
