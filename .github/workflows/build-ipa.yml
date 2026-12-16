@@ -17,7 +17,7 @@ concurrency:
 
 env:
   MARKETING_VERSION: "1.4.1"
-  BUILD_NUMBER: "46"
+  BUILD_NUMBER: "47"
 
 jobs:
   build-ipa:
@@ -45,6 +45,16 @@ jobs:
           # so Swift 6 language mode rejects a file-scope `let`. Opt out explicitly.
           perl -0pi -e 's/^private let context = CIContext\(\)$/nonisolated(unsafe) private let context = CIContext()/m' "$FILE"
           grep -n "let context = CIContext()" "$FILE"
+
+      - name: Provide optional model resources
+        run: |
+          set -euo pipefail
+          # Models/ is gitignored; the project still carries a folder reference to the
+          # open_jtalk dictionary used by Japanese TTS. Provide a placeholder so the
+          # Copy Bundle Resources phase resolves in CI.
+          mkdir -p Models/open_jtalk_dic_utf_8-1.11
+          echo "placeholder: open_jtalk dictionary is not bundled in CI builds" > Models/open_jtalk_dic_utf_8-1.11/PLACEHOLDER.txt
+          ls -la Models
 
       - name: Install pods
         run: |
