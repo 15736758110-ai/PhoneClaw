@@ -16,8 +16,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  MARKETING_VERSION: "1.4.3"
-  BUILD_NUMBER: "49"
+  MARKETING_VERSION: "1.4.4"
+  BUILD_NUMBER: "50"
 
 jobs:
   build-ipa:
@@ -30,26 +30,35 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Select newest Xcode (26.x required)
+      - name: Select newest Xcode
         run: |
           set -euo pipefail
-          ls -d /Applications/Xcode*.app || true
-          if ! ls -d /Applications/Xcode_26*.app >/dev/null 2>&1; then
-            echo "::error::Xcode 26.x is not installed on this runner; the project needs BGContinuedProcessingTask / iOS 26 SDK"
-            exit 1
+          AVAILABLE="$(ls -d /Applications/Xcode*.app || true)"
+          echo "$AVAILABLE"
+          XC=""
+          for v in 27 26; do
+            XC="$(ls -d /Applications/Xcode_${v}*.app 2>/dev/null | sort | tail -n 1 || true)"
+            if [ -n "$XC" ]; then break; fi
+          done
+          if [ -z "$XC" ]; then
+            XC="$(ls -d /Applications/Xcode*.app | sort | tail -n 1)"
           fi
-          XC="$(ls -d /Applications/Xcode_26*.app | sort | tail -n 1)"
+          test -n "$XC"
           echo "selecting $XC"
           sudo xcode-select -s "$XC"
-          xcodebuild -version
-          xcodebuild -showsdks | head -20
+          {
+            echo "=== toolchain ==="
+            echo "Xcode: $XC"
+            echo "All installed Xcodes:"; echo "$AVAILABLE"
+            xcodebuild -version
+            xcodebuild -showsdks
+          } | tee build.log
 
       - name: Show toolchain
         run: |
           set -euo pipefail
-          xcodebuild -version
-          xcodebuild -showsdks
-          pod --version
+          xcodebuild -version | tee -a build.log
+          pod --version | tee -a build.log
 
       - name: Patch Swift 6 concurrency diagnostic in vendored MLXVLM
         run: |
@@ -79,7 +88,7 @@ jobs:
       - name: Install pods
         run: |
           set -o pipefail
-          pod install 2>&1 | tee build.log
+          pod install 2>&1 | tee -a build.log
 
       - name: Build app without code signing
         run: |
@@ -167,7 +176,11 @@ jobs:
           set -uo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if [ -f build.log ]; then tail -c 300000 build.log > ci-failure.log; else echo "no build.log captured" > ci-failure.log; fi
+          if [ -f build.log ]; then
+            { head -c 20000 build.log; echo; echo "=== ...tail of build.log... ==="; tail -c 280000 build.log; } > ci-failure.log
+          else
+            echo "no build.log captured" > ci-failure.log
+          fi
           git checkout -B ci-logs
           git add -f ci-failure.log
           git commit -m "ci: build failure log $(date -u +%Y%m%dT%H%M%SZ)" || true
