@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/build-ipa.yml'
+      - 'Packages/InferenceKit/Libraries/MLXVLM/**'
 
 permissions:
   contents: write
@@ -16,7 +17,7 @@ concurrency:
 
 env:
   MARKETING_VERSION: "1.4.1"
-  BUILD_NUMBER: "45"
+  BUILD_NUMBER: "46"
 
 jobs:
   build-ipa:
@@ -35,6 +36,15 @@ jobs:
           xcodebuild -version
           xcodebuild -showsdks
           pod --version
+
+      - name: Patch Swift 6 concurrency diagnostic in vendored MLXVLM
+        run: |
+          set -euo pipefail
+          FILE=Packages/InferenceKit/Libraries/MLXVLM/MediaProcessing.swift
+          # CIContext is documented thread-safe; SDK 18.5 does not mark it Sendable,
+          # so Swift 6 language mode rejects a file-scope `let`. Opt out explicitly.
+          perl -0pi -e 's/^private let context = CIContext\(\)$/nonisolated(unsafe) private let context = CIContext()/m' "$FILE"
+          grep -n "let context = CIContext()" "$FILE"
 
       - name: Install pods
         run: |
