@@ -16,8 +16,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  MARKETING_VERSION: "1.4.1"
-  BUILD_NUMBER: "47"
+  MARKETING_VERSION: "1.4.2"
+  BUILD_NUMBER: "48"
 
 jobs:
   build-ipa:
@@ -55,6 +55,12 @@ jobs:
           mkdir -p Models/open_jtalk_dic_utf_8-1.11
           echo "placeholder: open_jtalk dictionary is not bundled in CI builds" > Models/open_jtalk_dic_utf_8-1.11/PLACEHOLDER.txt
           ls -la Models
+
+      - name: Apply UX patches (visible send button + model hint)
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/patch_ux.py
+          grep -n 'Text(tr("发送"' UI/ContentView.swift
 
       - name: Install pods
         run: |
